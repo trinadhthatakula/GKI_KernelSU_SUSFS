@@ -1940,17 +1940,28 @@ jobs:
           if-no-files-found: warn
 
   nightly-release:
-    # Do not recreate `nightly` from a failed run. `notes-preview` is
-    # if: always() so a build failure still renders notes; without the
-    # result check below that meant a failed resolve-sources would
-    # delete the existing nightly tag and republish it from a body
-    # rendered off empty/absent inputs.
+    # Notes render even when a build fails. Check the build results directly
+    # so a failed or cancelled variant cannot replace the previous nightly.
     if: >-
-      always() &&
+      always() && !cancelled() && !inputs.test_release_notes &&
       needs.resolve-sources.result == 'success' &&
       needs.notes-preview.result == 'success' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled') &&
       (github.event_name == 'schedule' || inputs.release_type == 'Nightly')
-    needs: [notes-preview, resolve-sources]
+    needs:
+      - notes-preview
+      - resolve-sources
+      - build-nomount-module
+      - publish-manager-artifacts
+      - build-android12-5-10
+      - build-android13-5-10
+      - build-android13-5-15
+      - build-android14-5-15
+      - build-android14-6-1
+      - build-android15-6-6
+      - build-android16-6-12
+      - build-android17-6-18
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1966,15 +1977,12 @@ jobs:
           {
             echo ""
             echo "- **Nightly artifacts:** https://nightly.link/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            echo "- **Note:** kernels that built successfully this run are attached below; failed families are simply absent. The link above lists everything this run produced."
+            echo "- **Note:** kernels for the selected families are attached below. The link above lists everything this run produced."
           } >> nightly/release_body.md
 
-      # Publish-everything-that-built: download each family's AnyKernel3
-      # artifacts and attach them to the nightly release. A family whose
-      # builds all failed (or that was skipped) simply contributes nothing -
-      # the release still publishes with whatever succeeded. One
-      # download-artifact step per family, same as the release job: a single
-      # broad pattern silently truncates on runs this large
+      # Download each selected family's AnyKernel3 artifacts. Skipped families
+      # contribute nothing; any failed build blocks this job. One download
+      # step per family avoids broad patterns truncating on large runs
       # (run 34015449465: 495/591 artifacts).
       - name: Download AnyKernel3 (5.10 android12)
         uses: actions/download-artifact@v7

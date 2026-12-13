@@ -98,8 +98,8 @@ jobs:
         #
         # The wait is needed because each family leg calls this workflow
         # separately: the producing leg uploads stock-configs-<family> while a
-        # consuming leg may already be running, and GitHub indexes artifacts a
-        # few seconds after the upload reports success.
+        # consuming leg may already be running, and GitHub can list an artifact
+        # before its download endpoint is ready. Retry both lookup and download.
         if: inputs.stock_config_artifact != ''
         shell: bash
         env:
@@ -110,19 +110,32 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p stock-configs
+          download_dir="$(mktemp -d)"
+          trap 'rm -rf "$download_dir"' EXIT
           for attempt in $(seq 1 40); do
             if gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --paginate \
                  --jq '.artifacts[].name' 2>/dev/null | grep -Fxq "$ARTIFACT"; then
-              gh run download "$RUN_ID" --repo "$REPO" -n "$ARTIFACT" -D stock-configs
-              n=$(find stock-configs -name 'stock_*.config' | wc -l)
-              echo "stock configs: $n file(s) from $ARTIFACT"
-              [ "$n" -gt 0 ] || { echo "::error title=stock configs::$ARTIFACT is empty"; exit 1; }
-              exit 0
+              if gh run download "$RUN_ID" --repo "$REPO" -n "$ARTIFACT" -D "$download_dir"; then
+                n=$(find "$download_dir" -type f -name 'stock_*.config' | wc -l)
+                if [ "$n" -gt 0 ]; then
+                  cp -a "$download_dir"/. stock-configs/
+                  echo "stock configs: $n file(s) from $ARTIFACT"
+                  exit 0
+                fi
+                echo "stock configs: $ARTIFACT downloaded without configs (attempt $attempt/40)"
+              else
+                echo "stock configs: $ARTIFACT download not ready (attempt $attempt/40)"
+              fi
+              rm -rf "$download_dir"
+              mkdir -p "$download_dir"
+            else
+              echo "stock configs: $ARTIFACT not uploaded yet (attempt $attempt/40)"
             fi
-            echo "stock configs: $ARTIFACT not uploaded yet (attempt $attempt/40), waiting 15s"
-            sleep 15
+            if [ "$attempt" -lt 40 ]; then
+              sleep 15
+            fi
           done
-          echo "::error title=stock configs::$ARTIFACT was never uploaded - refusing to build without the stock configs"
+          echo "::error title=stock configs::$ARTIFACT could not be downloaded with configs after 40 attempts"
           exit 1
 
       - name: Validate Page Size
