@@ -644,6 +644,8 @@ jobs:
     if: "(github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && !inputs.test_release_notes"
     env:
       NOMOUNT_WANTED: ${{ inputs.use_nomount || (github.event_name == 'schedule' && true) || false }}
+    outputs:
+      artifact_name: ${{ steps.nmname.outputs.name }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1762,12 +1764,22 @@ jobs:
             exit 1
           fi
 
+      - name: Validate NoMount artifact name
+        if: ${{ inputs.use_nomount || github.event_name == 'schedule' }}
+        env:
+          ARTIFACT_NAME: ${{ needs.build-nomount-module.outputs.artifact_name }}
+        run: |
+          if [ -z "$ARTIFACT_NAME" ]; then
+            echo "::error title=NoMount::NoMount artifact name is missing"
+            exit 1
+          fi
+
       - name: Download NoMount metamodule
+        if: ${{ inputs.use_nomount || github.event_name == 'schedule' }}
         uses: actions/download-artifact@v7
         with:
-          path: release-assets
-          pattern: "*NoMount-Metamodule*"
-          merge-multiple: false
+          name: ${{ needs.build-nomount-module.outputs.artifact_name }}
+          path: release-assets/${{ needs.build-nomount-module.outputs.artifact_name }}
 
       - name: Zip AnyKernel3 for Release
         run: |
@@ -2034,12 +2046,22 @@ jobs:
           pattern: '6.12.*-android16-*-AnyKernel3'
           merge-multiple: false
 
+      - name: Validate NoMount artifact name
+        if: ${{ inputs.use_nomount || github.event_name == 'schedule' }}
+        env:
+          ARTIFACT_NAME: ${{ needs.build-nomount-module.outputs.artifact_name }}
+        run: |
+          if [ -z "$ARTIFACT_NAME" ]; then
+            echo "::error title=NoMount::NoMount artifact name is missing"
+            exit 1
+          fi
+
       - name: Download NoMount metamodule
+        if: ${{ inputs.use_nomount || github.event_name == 'schedule' }}
         uses: actions/download-artifact@v7
         with:
-          path: release-assets
-          pattern: '*NoMount-Metamodule*'
-          merge-multiple: false
+          name: ${{ needs.build-nomount-module.outputs.artifact_name }}
+          path: release-assets/${{ needs.build-nomount-module.outputs.artifact_name }}
 
       - name: Zip artifacts for Release
         run: |
@@ -2052,6 +2074,17 @@ jobs:
             (cd "$dir" && zip -r -q -9 "../$(basename "$zip_name")" .)
           done
           find release-assets -maxdepth 1 -name "*.zip" 2>/dev/null | wc -l | xargs -I{} echo "{} zips ready"
+
+      - name: Verify NoMount metamodule zip
+        if: ${{ inputs.use_nomount || github.event_name == 'schedule' }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(release-assets/NoMount-Metamodule*.zip)
+          if [ "${#zips[@]}" -ne 1 ]; then
+            echo "::error title=NoMount::Expected one NoMount module zip, found ${#zips[@]}"
+            exit 1
+          fi
 
       - name: Replace nightly prerelease
         env:
